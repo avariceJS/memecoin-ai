@@ -3,9 +3,16 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 
 
-def main():
+def main(argv=None):
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["offline-workbench"]:
+        # Keep this opt-in command out of legacy parser/producer dispatch.
+        from .workbench_cli import main as workbench_main
+
+        return workbench_main(arguments[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     for action in (
@@ -60,7 +67,12 @@ def main():
     volume_eligibility.add_argument("--store", required=True, type=Path)
     volume_eligibility.add_argument("--source", required=True)
     volume_eligibility.add_argument("--role", default="train", choices=("train", "research_evaluation"))
-    args = parser.parse_args()
+    commands.add_parser(
+        "offline-workbench",
+        help="analyze a bounded sealed-input request from stdin",
+        description="Read one bounded explicit offline-workbench JSON request from stdin.",
+    )
+    args = parser.parse_args(arguments)
     if args.action == "split-review":
         from .split_review import analyze
 
