@@ -105,3 +105,52 @@ def analyze(payload: dict) -> dict:
     }
     body["content_sha256"] = hashlib.sha256(_canonical(body).encode("utf-8")).hexdigest()
     return body
+
+
+def analyze_artifacts(payload: dict) -> dict:
+    """Read a pinned snapshot artifact, then bind its verified rows to review declarations."""
+    if type(payload) is not dict or set(payload) != {"snapshot_ref", "review"}:
+        raise ValueError("experience_split_review_artifacts_invalid_request_keys")
+    if type(payload["snapshot_ref"]) is not dict or type(payload["review"]) is not dict:
+        raise ValueError("experience_split_review_artifacts_invalid_request")
+
+    # Keep storage/runtime imports off the legacy path and out of CLI help.
+    from .snapshot_evidence import read
+    from .split_snapshot_binding import analyze as bind_snapshot
+
+    evidence = read(payload["snapshot_ref"])
+    result = bind_snapshot({"snapshot_evidence": evidence, "review": payload["review"]})
+    source_identities = []
+    for source in evidence.get("sources", []):
+        if type(source) is not dict:
+            continue
+        declaration = source.get("declaration")
+        if type(declaration) is not dict:
+            declaration = {}
+        identity = {
+            "kind": declaration.get("kind"),
+            "pin": declaration.get("pin"),
+            "status": source.get("status", "unresolved"),
+            "declaration": deepcopy(declaration),
+        }
+        verified_pin = source.get("source_pin")
+        if verified_pin is not None:
+            identity["source_pin"] = verified_pin
+        source_identities.append(identity)
+    result["verification"] = {
+        "snapshot_membership": "strict_reader_verified",
+        "sources": source_identities,
+        "decisions": "declared",
+        "groups": "declared",
+        "splits": "declared",
+    }
+    result["lineage"]["sources"] = deepcopy(source_identities)
+    if result.get("binding_status") != "incompatible_declarations":
+        result["binding_status"] = "strict_snapshot_membership_bound"
+    result["limitations"] = sorted(set(result.get("limitations", [])) | {
+        "Strict reading verifies snapshot membership and sealed artifact lineage only; review decisions, groups, assignments and strata remain declarations.",
+    })
+    result.pop("content_sha256", None)
+    from .split_snapshot_binding import _digest
+    result["content_sha256"] = _digest(result)
+    return result
