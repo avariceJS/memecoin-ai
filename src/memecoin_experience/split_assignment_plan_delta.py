@@ -221,6 +221,7 @@ def analyze(payload: dict) -> dict:
                 "contained_to_fragmented_count": sum(item["change"] == "contained_to_fragmented" for item in changes),
                 "fragmented_to_contained_count": sum(item["change"] == "fragmented_to_contained" for item in changes),
                 "changed_group_count": sum(item["change"] != "unchanged" for item in changes),
+                "unchanged_group_count": sum(item["change"] == "unchanged" for item in changes),
             },
             "details": {
                 "undeclared_row_ids": undeclared_rows,

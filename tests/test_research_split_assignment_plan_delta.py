@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -54,6 +55,52 @@ class SplitAssignmentPlanDeltaTests(unittest.TestCase):
         })
         self.assertEqual(result["details"]["missing_before_row_ids"], ["f", "g"])
         self.assertEqual(result["details"]["missing_after_row_ids"], ["g"])
+
+    def test_exact_assignment_and_group_change_denominators(self):
+        result = diagnostic.analyze({
+            "row_ids": ["a", "b", "c", "d", "e", "f", "g"],
+            "groups": [
+                {"group_id": "stable", "row_ids": ["a", "e"]},
+                {"group_id": "same_splits", "row_ids": ["c"]},
+                {"group_id": "removed_member", "row_ids": ["d"]},
+            ],
+            "before": [
+                {"row_id": "a", "split": "train"},
+                {"row_id": "b", "split": "train"},
+                {"row_id": "c", "split": "validation"},
+                {"row_id": "d", "split": "test"},
+                {"row_id": "e", "split": "train"},
+            ],
+            "after": [
+                {"row_id": "a", "split": "train"},
+                {"row_id": "b", "split": "test"},
+                {"row_id": "c", "split": "validation"},
+                {"row_id": "e", "split": "train"},
+                {"row_id": "f", "split": "test"},
+            ],
+        })
+        self.assertEqual(result["summary"], {
+            "declared_row_count": 7,
+            "before_assignment_count": 5,
+            "after_assignment_count": 5,
+            "same_plan_denominator": 3,
+            "moved_assignment_denominator": 1,
+            "added_assignment_denominator": 1,
+            "removed_assignment_denominator": 1,
+            "missing_before_denominator": 2,
+            "missing_after_denominator": 2,
+            "missing_both_denominator": 1,
+            "explicitly_unassigned_before_count": 0,
+            "explicitly_unassigned_after_count": 0,
+        })
+        comparison = result["group_comparison"]
+        self.assertEqual(comparison["summary"]["changed_group_count"], 1)
+        self.assertEqual(comparison["summary"]["unchanged_group_count"], 2)
+        self.assertEqual([item["change"] for item in comparison["details"]["changes"]], [
+            "status_or_splits_changed", "unchanged", "unchanged",
+        ])
+        removed_member = next(item for item in comparison["details"]["after_groups"] if item["group_id"] == "removed_member")
+        self.assertEqual(removed_member["missing_assignment_count"], 1)
 
     def test_empty_and_explicit_unassigned_plans(self):
         empty = diagnostic.analyze({"row_ids": [], "before": [], "after": []})
@@ -167,11 +214,13 @@ class SplitAssignmentPlanDeltaTests(unittest.TestCase):
         env_path = str(root / "src")
         script = root / "src" / "memecoin_experience" / "split_assignment_plan_delta.py"
         valid = json.dumps({"row_ids": ["r"], "before": [], "after": [{"row_id": "r", "split": "train"}]})
-        success = subprocess.run([sys.executable, str(script)], input=valid, text=True, capture_output=True, env={"PYTHONPATH": env_path})
+        child_env = os.environ.copy()
+        child_env["PYTHONPATH"] = env_path
+        success = subprocess.run([sys.executable, str(script)], input=valid, text=True, capture_output=True, env=child_env)
         self.assertEqual(success.returncode, 0, success.stderr)
         self.assertEqual(json.loads(success.stdout)["summary"]["added_assignment_denominator"], 1)
         duplicate_key = '{"row_ids":[],"row_ids":[],"before":[],"after":[]}'
-        failure = subprocess.run([sys.executable, str(script)], input=duplicate_key, text=True, capture_output=True, env={"PYTHONPATH": env_path})
+        failure = subprocess.run([sys.executable, str(script)], input=duplicate_key, text=True, capture_output=True, env=child_env)
         self.assertEqual(failure.returncode, 2)
         self.assertEqual(json.loads(failure.stderr), {"error": "split_assignment_plan_delta_invalid_input"})
 

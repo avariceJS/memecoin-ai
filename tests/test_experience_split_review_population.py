@@ -74,6 +74,45 @@ def test_assignment_validation_is_the_actual_lineage_validation():
         analyze(snapshot, decisions, [], PLAN)
 
 
+@pytest.mark.parametrize("assignments,code", [
+    ([{"group_id": "g1", "split": "train"}], "split_lineage_missing_assignment"),
+    ([{"group_id": "g1", "split": "train"},
+      {"group_id": "unknown", "split": "test"}], "split_lineage_unknown_assignment"),
+    ([{"group_id": "g1", "split": "train"},
+      {"group_id": "g2", "split": "test"},
+      {"group_id": "excluded", "split": "test"}], "split_lineage_excluded_assignment"),
+])
+def test_unassigned_unknown_and_excluded_groups_keep_lineage_failure_semantics(assignments, code):
+    snapshot, decisions, _ = inputs()
+    with pytest.raises(ValueError, match=code):
+        analyze(snapshot, decisions, assignments, PLAN)
+
+
+def test_partition_results_are_order_independent_and_preserve_exact_denominators():
+    from copy import deepcopy
+
+    snapshot, decisions, assignments = inputs()
+    expected = analyze(snapshot, decisions, assignments, PLAN)
+    snapshot_reversed = deepcopy(snapshot)
+    decisions_reversed = deepcopy(decisions)
+    assignments_reversed = deepcopy(assignments)
+    snapshot_reversed["row_ids"].reverse()
+    decisions_reversed.reverse()
+    assignments_reversed.reverse()
+
+    assert analyze(snapshot_reversed, decisions_reversed,
+                   assignments_reversed, PLAN) == expected
+    assert expected["denominators"] == {
+        "snapshot_rows": 6,
+        "individually_included_rows": 4,
+        "assignable_rows": 3,
+        "whole_group_excluded_rows": 3,
+        "snapshot_groups": 4,
+        "assignable_groups": 2,
+        "excluded_groups": 2,
+    }
+
+
 def test_empty_snapshot_has_zero_denominators():
     result = analyze(
         {"snapshot_id": "empty", "snapshot_sha256": PIN, "row_ids": []},

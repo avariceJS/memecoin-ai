@@ -348,6 +348,76 @@ def test_strict_adapter_rejects_malformed_split_plan_before_assignment_accountin
         split_review.analyze_artifacts({"snapshot_ref": references(source, snapshot), "review": review})
 
 
+def test_strict_sealed_nested_duplicate_declarations_are_order_independent(tmp_path):
+    from experience_sealed_fixtures import references, review_for, sealed_artifacts
+
+    source, snapshot, *_ = sealed_artifacts(tmp_path / "strict-nested-duplicates")
+    rv = review_for(snapshot)
+    rv["strata"] = [
+        {"id": "same", "supported_splits": ["validation", "train", "validation"]},
+        {"id": "same", "supported_splits": ["test", "train"]},
+    ]
+    # review_for shares its module-level plan fixture, so isolate this mutation.
+    rv["split_plan"] = copy.deepcopy(rv["split_plan"])
+    rv["split_plan"]["declared_splits"].append("train")
+    request = {"snapshot_ref": references(source, snapshot), "review": rv}
+    permuted = copy.deepcopy(request)
+    permuted["review"]["strata"].reverse()
+    for stratum in permuted["review"]["strata"]:
+        stratum["supported_splits"].reverse()
+    permuted["review"]["split_plan"]["declared_splits"].reverse()
+
+    original = copy.deepcopy(request)
+    first = split_review.analyze_artifacts(request)
+    second = split_review.analyze_artifacts(permuted)
+    assert first == second
+    assert first["content_sha256"] == second["content_sha256"]
+    assert request == original
+    declarations = first["review_declarations"]
+    assert len(declarations["strata"]) == 2
+    assert any(stratum["supported_splits"].count("validation") == 2 for stratum in declarations["strata"])
+    assert declarations["split_plan"]["declared_splits"].count("train") == 2
+    assert {
+        "duplicate_stratum_id", "duplicate_supported_split", "duplicate_declared_split",
+    } <= set(first["findings"]["incompatibilities"])
+    assert first["review"] == {"status": "unavailable", "reason": "incompatible_declarations"}
+    counts = first["row_accounting"]["counts"]
+    assert sum(counts[key] for key in ("assigned", "unassigned", "excluded", "unknown")) == counts["snapshot_rows"]
+
+
+def test_strict_sealed_row_accounting_separates_excluded_from_unassigned(tmp_path):
+    from experience_sealed_fixtures import references, review_for, sealed_artifacts
+
+    source, snapshot, *_ = sealed_artifacts(tmp_path / "strict-excluded-unassigned")
+    rv = review_for(snapshot)
+    excluded_row = rv["decisions"][0]["row_id"]
+    unassigned_row = rv["decisions"][1]["row_id"]
+    rv["decisions"][0]["disposition"] = "excluded"
+    rv["assignments"] = []
+
+    result = split_review.analyze_artifacts({"snapshot_ref": references(source, snapshot), "review": rv})
+    assert result["verification"]["snapshot_membership"] == "strict_reader_verified"
+    assert result["row_accounting"]["excluded"] == [excluded_row]
+    assert result["row_accounting"]["unassigned"] == [unassigned_row]
+    assert result["row_accounting"]["unknown"] == []
+    assert result["review"] == {"status": "unavailable", "reason": "incomplete_assignments"}
+    counts = result["row_accounting"]["counts"]
+    assert counts == {"assigned": 0, "unassigned": 1, "excluded": 1, "unknown": 0, "snapshot_rows": 2}
+
+
+def test_strict_sealed_invalid_assignment_shape_is_visible_and_not_counted(tmp_path):
+    from experience_sealed_fixtures import references, review_for, sealed_artifacts
+
+    source, snapshot, *_ = sealed_artifacts(tmp_path / "strict-invalid-assignment")
+    rv = review_for(snapshot)
+    rv["assignments"][0]["extra"] = "invalid"
+    result = split_review.analyze_artifacts({"snapshot_ref": references(source, snapshot), "review": rv})
+    assert "invalid_assignment_declaration" in result["findings"]["incompatibilities"]
+    assert result["row_accounting"]["assigned"] == [rv["decisions"][1]["row_id"]]
+    assert result["row_accounting"]["unassigned"] == [rv["decisions"][0]["row_id"]]
+    assert result["review"] == {"status": "unavailable", "reason": "incompatible_declarations"}
+
+
 def test_strict_cli_rejects_aliases_into_both_immutable_stores_and_preserves_hardlink(tmp_path):
     import os
     import subprocess
