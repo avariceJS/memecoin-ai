@@ -11,6 +11,7 @@ from memecoin_experience.workbench_adapters import run_adapter
 from memecoin_runner import claim_review, evidence_comparability
 from memecoin_runner.claim_review_contract import canonical_sha256
 from memecoin_runner.evidence_packet import canonical_json
+from linked_claim_review_cases import linked_claim_case, persist_and_read_case
 
 H = "a" * 64
 
@@ -157,6 +158,47 @@ def test_claim_review_real_declarations_remain_distinct(kwargs, disposition, rea
     assert payload == before
     if kwargs.get("verification") == "verified_from_supplied_bytes":
         assert report["evidence"][0]["verification_basis"] == "producer_declared_verification"
+
+
+def test_linked_claim_domain_adapter_consumes_reopened_sealed_input(tmp_path):
+    case = linked_claim_case("unsupported_prerequisite")
+    reopened_review_input = persist_and_read_case(case, tmp_path / "linked-claim")
+    payload = {
+        "review_input": reopened_review_input,
+        "prerequisites": copy.deepcopy(case["prerequisites"]),
+    }
+    before = copy.deepcopy(payload)
+
+    wrapped = run_adapter("claim_linked_review", payload, {})
+    report = wrapped["report"]
+    claims = {item["claim_id"]: item for item in report["claims"]}
+
+    assert wrapped["producer"] == "memecoin_runner.claim_linked_review"
+    assert wrapped["producer_version"] == "claim-linked-review.v1"
+    assert report["input_sha256"] == canonical_sha256(payload)
+    assert report["summary"] == {
+        "requested_claim_count": 2,
+        "reviewed_claim_count": 2,
+        "resolved_closure_count": 0,
+        "unresolved_closure_count": 2,
+        "denominator_state": "known",
+        "native_evidence_count": 2,
+        "native_requirement_count": 2,
+        "native_disposition_counts": {
+            "supported_for_review": 1,
+            "blocked": 1,
+            "unknown": 0,
+        },
+        "shared_evidence_identity_count": 0,
+        "shared_evidence_is_counted_once": True,
+    }
+    assert claims["target"]["native_disposition"] == "supported_for_review"
+    assert claims["target"]["prerequisite_closure"] == "unresolved"
+    assert claims["target"]["unresolved_prerequisite_ids"] == ["prerequisite"]
+    assert claims["prerequisite"]["native_disposition"] == "blocked"
+    assert report["bound_review"]["native_result"]["summary"]["requirement_count"] == 2
+    assert report["bound_review"]["native_result"]["summary"]["evidence_count"] == 2
+    assert payload == before
 
 
 @pytest.mark.parametrize("adapter,payload", [

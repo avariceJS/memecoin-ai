@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 from memecoin_experience import availability_profile, expected_slot_coverage, source_value_concordance
 from memecoin_experience.research_dossier_rendering import copy_json, dumps_json
-from memecoin_runner import claim_review, evidence_comparability
+from memecoin_runner import claim_linked_review, claim_review, evidence_comparability
 
 
 _ADAPTERS: dict[str, tuple[Callable[[dict], dict], str, str]] = {
@@ -31,6 +31,13 @@ _NATIVE_ADAPTERS: dict[str, tuple[Callable[[dict], dict], str, str, str, str]] =
         "claim-review.v1",
         "brain-claim-review.v1",
         "claim_review",
+    ),
+    "claim_linked_review": (
+        claim_linked_review.analyze,
+        "memecoin_runner.claim_linked_review",
+        "claim-linked-review.v1",
+        "brain-claim-linked-review.v1",
+        "claim_linked_review",
     ),
 }
 
