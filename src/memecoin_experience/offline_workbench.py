@@ -51,7 +51,10 @@ _MAX_OUTPUT = 2 << 20
 _MAX_ITEMS = 16
 _MAX_DEPTH = 32
 _MAX_NODES = 100_000
-_ADAPTERS = frozenset({"availability_profile", "expected_slot_coverage", "source_value_concordance"})
+_ADAPTERS = frozenset({
+    "availability_profile", "expected_slot_coverage", "source_value_concordance",
+    "evidence_comparability", "claim_review",
+})
 
 
 def _fail(code: str) -> None:

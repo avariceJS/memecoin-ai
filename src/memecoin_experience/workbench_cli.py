@@ -16,6 +16,19 @@ input integrity; a computed stage means its local producer ran, while verified
 replay means the complete report matched ``expected_report``. Neither proves
 declared observation truth or scientific support. Request bytes are limited
 to 1 MiB and output to 2 MiB.
+
+For explicit sealed artifacts use --artifacts with a
+brain-offline-workbench-artifact-request.v1 object: parameters contains role
+offline_review, profile and cutoff_ns; sides.left/right contain mandatory,
+source_request, snapshot_ref, inspection, review, population, window and
+cohort; claims contains full native Policy definitions. Optional
+expected_reports pins complete native reports for exact replay. A first pass
+with claims: [] returns the Policy evidence hash; submit explicit claim
+requirements in a second request. Artifact mode reads only explicit immutable
+references, with 1 MiB request, 2 MiB bundle/output, depth 32, 100,000 JSON
+nodes, 100,000 source/snapshot records and 4,096 partitions. Results describe
+bounded local review and do not establish provider truth, scientific validity,
+significance, promotion eligibility or operational approval.
 """
 
 from __future__ import annotations
@@ -78,6 +91,7 @@ def _parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--markdown", action="store_true", help="render readable Markdown instead of canonical JSON")
+    parser.add_argument("--artifacts", action="store_true", help="analyze an explicit sealed source-to-claim artifact request")
     return parser
 
 
@@ -93,15 +107,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             parse_constant=_constant, parse_int=parse_integer, parse_float=_float,
         )
         _bound_request(request)
-        # The import is intentionally delayed: help and renderer-only installs
-        # remain usable while the sibling core module is being integrated.
-        from .offline_workbench import analyze
+        if args.artifacts:
+            from .workbench_artifact_rendering import render_markdown as render_artifact_markdown, validate_bundle
+            from .workbench_journey import analyze_artifacts
 
-        bundle = _shape(analyze(request))
-        if args.markdown:
-            output = render_markdown(bundle)
+            bundle = validate_bundle(analyze_artifacts(request))
+            output = render_artifact_markdown(bundle) if args.markdown else dumps_json(bundle) + "\n"
         else:
-            output = dumps_json(bundle) + "\n"
+            # Keep the established pure mode lazy and byte-compatible.
+            from .offline_workbench import analyze
+
+            bundle = _shape(analyze(request))
+            output = render_markdown(bundle) if args.markdown else dumps_json(bundle) + "\n"
         encoded = output.encode("utf-8")
         if len(encoded) > _MAX_OUTPUT:
             raise ValueError("workbench_output_limit")

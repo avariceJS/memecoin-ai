@@ -24,6 +24,11 @@ _BUNDLE_KEYS = {
     "schema", "producer_version", "status", "request_sha256", "inputs",
     "stages", "limitations", "bundle_sha256",
 }
+_ADAPTERS = frozenset({
+    "availability_profile", "expected_slot_coverage", "source_value_concordance",
+    "evidence_comparability", "claim_review",
+})
+_NATIVE_ADAPTERS = frozenset({"evidence_comparability", "claim_review"})
 
 
 def _string_size(value: str) -> int:
@@ -156,7 +161,7 @@ def _shape(bundle: Any) -> dict[str, Any]:
             raise ValueError("workbench_bundle_shape")
         if item.get("status") == "complete":
             if (set(item) != base | {"producer", "producer_version", "report", "report_sha256"}
-                    or item["adapter"] not in {"availability_profile", "expected_slot_coverage", "source_value_concordance"}
+                    or item["adapter"] not in _ADAPTERS
                     or not isinstance(item.get("verification"), str)
                     or item["verification"] not in {"computed", "verified_replay"}
                     or not isinstance(item.get("producer"), str)
@@ -228,13 +233,24 @@ def render_markdown(bundle: dict) -> str:
                          "Parameters:", _fence(item["parameters"]), "",
                          "Mandatory:", _fence(item["mandatory"]), ""])
         if item["status"] == "complete":
+            report = item["report"]
             sections.extend(["Producer:", _fence(item["producer"]), "",
                              "Producer version:", _fence(item["producer_version"]), "",
-                             "Report SHA-256 (full value):", _fence(item["report_sha256"]), "",
-                             "Native summary:", _fence(item["report"].get("summary") if isinstance(item["report"], dict) else None), "",
-                             "Native support / details:", _fence(item["report"].get("details", item["report"].get("support"))), "",
-                             "Native limitations:", _fence(item["report"].get("limitations", [])), "",
-                             "Complete native report:", _fence(item["report"]), ""])
+                             "Report SHA-256 (full value):", _fence(item["report_sha256"]), ""])
+            if item["adapter"] in _NATIVE_ADAPTERS:
+                # Native producer reports intentionally keep their own schema.
+                # Render real fields and never imply a missing synthesized summary.
+                for label, key in (("Native status:", "status"), ("Native reasons:", "reasons"),
+                                   ("Native parameters:", "parameters"), ("Native support:", "support"),
+                                   ("Native summary:", "summary"), ("Native claim outcomes / reasons:", "claims"),
+                                   ("Native limitations:", "limitations")):
+                    if key in report:
+                        sections.extend([label, _fence(report[key]), ""])
+            else:
+                sections.extend(["Native summary:", _fence(report.get("summary")), "",
+                                 "Native support / details:", _fence(report.get("details", report.get("support"))), "",
+                                 "Native limitations:", _fence(report.get("limitations", [])), ""])
+            sections.extend(["Complete native report:", _fence(report), ""])
         else:
             sections.extend(["Reason:", _fence(item["reason"]), ""])
     sections.extend(["## Bundle limitations", "", _fence(detached["limitations"]), "",

@@ -270,4 +270,4 @@ def _reject_constant(value):
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
