@@ -89,6 +89,50 @@ def test_stream_denominators_observation_only_stream_and_raw_counts():
     assert only["denominator_status"] == "zero_expected_duration" and only["covered_fraction"] is None
 
 
+def test_half_open_gap_classification_at_cutoff_across_streams():
+    cutoff = 10
+    payload = {
+        "windows": [
+            row("alpha-window", 0, 20, "alpha"),
+            row("beta-window", 5, 15, "beta"),
+        ],
+        "observations": [
+            row("alpha-left", 0, cutoff, "alpha"),
+            row("alpha-right", cutoff + 1, 20, "alpha"),
+            row("beta-before", 4, cutoff, "beta"),
+            row("beta-at-cutoff", cutoff, 12, "beta"),
+            row("beta-after-gap", 13, 16, "beta"),
+        ],
+    }
+
+    result = analyze(payload)
+    alpha = stream_result(result, "alpha")
+    beta = stream_result(result, "beta")
+    assert interval_pairs(alpha["covered_intervals"]) == [(0, cutoff), (cutoff + 1, 20)]
+    assert interval_pairs(alpha["uncovered_intervals"]) == [(cutoff, cutoff + 1)]
+    assert interval_pairs(beta["covered_intervals"]) == [(5, 12), (13, 15)]
+    assert interval_pairs(beta["uncovered_intervals"]) == [(12, 13)]
+    assert result["summary"] == {
+        "stream_count": 2, "window_count": 2, "observation_count": 5,
+        "expected_duration_ns": 30, "covered_duration_ns": 28, "uncovered_duration_ns": 2,
+        "denominator_status": "positive_expected_duration", "covered_fraction": 28 / 30,
+    }
+
+    # The finite-cell oracle treats [a, b) as cells a through b-1 independently.
+    for stream, expected_cells, observed_cells in (
+        ("alpha", set(range(0, 20)), set(range(0, cutoff)) | set(range(cutoff + 1, 20))),
+        ("beta", set(range(5, 15)), set(range(4, cutoff)) | set(range(cutoff, 12)) | set(range(13, 16))),
+    ):
+        detail = stream_result(result, stream)
+        assert interval_pairs(detail["covered_intervals"]) == _runs(expected_cells & observed_cells)
+        assert interval_pairs(detail["uncovered_intervals"]) == _runs(expected_cells - observed_cells)
+
+    empty = analyze({"windows": [], "observations": []})
+    assert empty["streams"] == []
+    assert empty["summary"]["denominator_status"] == "zero_expected_duration"
+    assert empty["summary"]["covered_fraction"] is None
+
+
 def test_boundary_identical_geometry_and_derived_durations_are_exact():
     result = analyze({
         "windows": [row("w1", LIMIT - 1, LIMIT, "a"), row("w2", 0, LIMIT, "b"), row("w3", 0, LIMIT, "c")],

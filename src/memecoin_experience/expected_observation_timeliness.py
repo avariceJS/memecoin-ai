@@ -7,6 +7,9 @@ is usable only when exactly one observation maps to it and both available_ns
 and receipt_ns are present and no later than the interval deadline. Absent and
 duplicate slots are distinct. Late availability and receipt flags are counted
 independently and may overlap. All results describe only explicit input data.
+An observation has invalid timestamp order if either present adjacent pair
+violates event_ns <= available_ns <= receipt_ns; such a row cannot make a slot
+usable. Missing timestamps remain separately counted.
 """
 
 from __future__ import annotations
@@ -57,6 +60,7 @@ def _empty_counts() -> dict[str, int]:
         "missing_receipt_ns_count": 0,
         "late_availability_count": 0,
         "late_receipt_count": 0,
+        "invalid_timestamp_order_observation_count": 0,
     }
 
 
@@ -118,7 +122,12 @@ def analyze(payload: dict) -> dict:
             raise ValueError("expected_observation_timeliness_duplicate_observation_id")
         seen.add(identifier)
         times = {key: _time(raw[key], key, nullable=True) for key in _TIMESTAMPS}
-        observation = {"id": identifier, "stream": stream, **times}
+        event, available, receipt = (times[key] for key in _TIMESTAMPS)
+        invalid_order = (
+            (event is not None and available is not None and event > available)
+            or (available is not None and receipt is not None and available > receipt)
+        )
+        observation = {"id": identifier, "stream": stream, **times, "invalid_order": invalid_order}
         event = times["event_ns"]
         candidates = [] if event is None else [item for item in by_stream.get(stream, []) if item["start_ns"] <= event < item["end_ns"]]
         if len(candidates) != 1:
@@ -130,6 +139,7 @@ def analyze(payload: dict) -> dict:
                 group["missing_event_ns_count"] += event is None
                 group["missing_available_ns_count"] += times["available_ns"] is None
                 group["missing_receipt_ns_count"] += times["receipt_ns"] is None
+                group["invalid_timestamp_order_observation_count"] += invalid_order
             continue
         interval = candidates[0]
         index = (event - interval["start_ns"]) // interval["slot_width_ns"]
@@ -141,6 +151,7 @@ def analyze(payload: dict) -> dict:
             group["missing_receipt_ns_count"] += times["receipt_ns"] is None
             group["late_availability_count"] += times["available_ns"] is not None and times["available_ns"] > interval["deadline_ns"]
             group["late_receipt_count"] += times["receipt_ns"] is not None and times["receipt_ns"] > interval["deadline_ns"]
+            group["invalid_timestamp_order_observation_count"] += invalid_order
 
     details = []
     for interval in sorted(parsed, key=lambda item: (item["stream"], item["start_ns"], item["id"])):
@@ -154,7 +165,10 @@ def analyze(payload: dict) -> dict:
             elif len(rows) > 1:
                 per["duplicate_slot_count"] += 1
                 per["duplicate_observation_count"] += len(rows) - 1
-            elif rows[0]["available_ns"] is not None and rows[0]["receipt_ns"] is not None and rows[0]["available_ns"] <= interval["deadline_ns"] and rows[0]["receipt_ns"] <= interval["deadline_ns"]:
+            elif (not rows[0]["invalid_order"] and rows[0]["available_ns"] is not None
+                  and rows[0]["receipt_ns"] is not None
+                  and rows[0]["available_ns"] <= interval["deadline_ns"]
+                  and rows[0]["receipt_ns"] <= interval["deadline_ns"]):
                 per["usable_slot_count"] += 1
         global_counts["expected_slot_count"] += total
         global_counts["absent_slot_count"] += per["absent_slot_count"]
@@ -169,11 +183,17 @@ def analyze(payload: dict) -> dict:
         "schema": "brain-research-diagnostic.v1", "kind": "expected_observation_timeliness",
         "input_sha256": hashlib.sha256(canonical).hexdigest(),
         "summary": {"interval_count": len(parsed), **_result_counts(global_counts)},
-        "details": {"intervals": details, "unclassifiable_observations": unclassifiable},
+        "details": {
+            "intervals": details,
+            "unclassifiable_observations": sorted(
+                unclassifiable, key=lambda item: (item["id"], item["stream"], item["reason"])
+            ),
+        },
         "limitations": [
             "Results cover only caller-declared intervals and slots; no schedule or missing observation is inferred.",
             "A slot is usable only with one mapped observation and known availability and receipt timestamps by its deadline.",
             "Late availability and late receipt counts are independent and may overlap; diagnostic counts do not explain causes.",
+            "Rows with a present, impossible adjacent timestamp order are reported and do not make a slot usable.",
         ],
     }
 

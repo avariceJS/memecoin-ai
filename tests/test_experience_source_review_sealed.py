@@ -379,9 +379,10 @@ def test_cutoff_retains_late_event_clock_and_expectation_missing_receipt(tmp_pat
     store, pin = _fixture(tmp_path)
     source, rows = _rows(store, pin)
     events = [row for row in rows if row["kind"] == "event"]
-    events[0]["available_ns"] = events[0]["event_ns"] + 1
-    events[1]["available_ns"] = events[1]["event_ns"] + 2 * NS
-    cutoff = events[1]["event_ns"] + 1
+    cutoff = events[1]["event_ns"]
+    events[0]["available_ns"] = cutoff
+    events[1]["available_ns"] = cutoff + 1
+    events[2]["available_ns"] = events[2]["event_ns"]
     # The caller declares the one expected interval only. Event facts and the
     # absent receipt timestamp must be derived from the authenticated Source.
     expectations = [
@@ -423,6 +424,12 @@ def test_cutoff_retains_late_event_clock_and_expectation_missing_receipt(tmp_pat
         result,
         {"available_by_cutoff_count": 1, "late_count": 2},
     )
+    stream = result["support"]["streams"][events[0]["stream"]]
+    assert stream["event_count"] == 3
+    assert stream["available_by_cutoff_count"] == 1
+    assert stream["late_count"] == 2
+    assert stream["denominators"]["availability_event_count"] == 3
+    assert stream["denominators"]["feature_cell_count"] == stream["value_count"]
     assert _contains_mapping(
         result,
         {
@@ -431,6 +438,29 @@ def test_cutoff_retains_late_event_clock_and_expectation_missing_receipt(tmp_pat
             "usable_slot_count": 0,
         },
     )
+    expectation_summary = result["support"]["expectations"]["summary"]
+    assert expectation_summary["expected_slot_count"] == 1
+    assert expectation_summary["unclassifiable_observation_count"] == 2
+    assert expectation_summary["missing_receipt_ns_count"] == 3
+    assert expectation_summary["late_availability_count"] == 1
+    assert expectation_summary["absent_slot_count"] == 0
+    interval_counts = result["support"]["expectations"]["details"]["intervals"][0]
+    assert interval_counts["missing_receipt_ns_count"] == 1
+    assert interval_counts["late_availability_count"] == 1
+    assert expectation_summary["usable_slot_count"] == 0
+    assert expectation_summary["usable_fraction"] == 0
+
+    # Malformed expectation shapes must fail via the public CLI before any
+    # partial report is written. Its error response stays a bounded one-line
+    # diagnostic rather than echoing the request or Source contents.
+    malformed_request = _request(late_store, late_pin, cutoff_ns=cutoff)
+    malformed_request["expectations"] = [{"id": "incomplete"}]
+    malformed_path = tmp_path / "malformed-expectations.json"
+    malformed_path.write_text(json.dumps(malformed_request, sort_keys=True))
+    malformed_result = _cli(malformed_path)
+    assert malformed_result.returncode == 2
+    assert malformed_result.stdout == ""
+    assert len(malformed_result.stderr.encode("utf-8")) <= 256
     assert _file_digest_map(late_store) == before
 
 
