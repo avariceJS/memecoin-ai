@@ -179,6 +179,8 @@ def _sealed_source(tmp_path, mutate=None):
     # A valid singleton context has no priors or volume delta and uses integer
     # context counts; unrelated feature placeholders remain synthetic.
     values[11:15] = [1, 0, None, None]
+    values[9:11] = [None, None]
+    values[15:17] = [0, None]
     values[17:19] = [0, None]
     rows = [
         {"kind": "enrollment", "entity": "chain/market/pool-1", "start_ns": 0, "end_ns": 600_000_000_000,
